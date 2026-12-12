@@ -206,6 +206,65 @@ func TestChallenge51(t *testing.T) {
 	})
 }
 
+func TestChallenge52(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping in short mode")
+	}
+
+	t.Run("hash function", func(t *testing.T) {
+		msg := []byte("hello, cryptopals!")
+		byteLength := 2
+		core := newMDHashCore(byteLength)
+		t.Logf("hash of %s: %v\n", msg, mdHash(byteLength, msg, core))
+	})
+
+	t.Run("collisions have the same hash", func(t *testing.T) {
+		numCollisions := 10
+		byteLength := 4
+		collisions := generateMDCollisions(byteLength, numCollisions)
+
+		if len(collisions) != 1<<numCollisions {
+			t.Errorf("expected %d collisions, got %d", numCollisions, len(collisions))
+		}
+
+		core := newMDHashCore(byteLength)
+		digest := mdHash(byteLength, collisions[0], core)
+		for _, m := range collisions {
+			if d := mdHash(byteLength, m, core); !bytes.Equal(d, digest) {
+				t.Errorf("expected all collisions to have the same hash %v, got %v", digest, d)
+			}
+		}
+	})
+
+	t.Run("concatenated hash function collisions found", func(t *testing.T) {
+		concatenatedHash := func(byteLength1, byteLength2 int, msg []byte) []byte {
+			core1 := newMDHashCore(byteLength1)
+			core2 := newMDHashCore(byteLength2)
+
+			var digest []byte
+			digest = append(digest, mdHash(byteLength1, msg, core1)...)
+			digest = append(digest, mdHash(byteLength2, msg, core2)...)
+			return digest
+		}
+
+		byteLength1 := 4
+		byteLength2 := 5
+
+		msg1, msg2 := findConcatenatedMDCollision(byteLength1, byteLength2)
+
+		hash1 := concatenatedHash(byteLength1, byteLength2, msg1)
+		hash2 := concatenatedHash(byteLength1, byteLength2, msg2)
+
+		if !bytes.Equal(hash1, hash2) {
+			t.Errorf("expected colliding messages to have the same hash, got %v and %v", hash1, hash2)
+		}
+
+		if bytes.Equal(msg1, msg2) {
+			t.Errorf("the colliding messages must be different")
+		}
+	})
+}
+
 func transactionsEqual(t *testing.T, tx1, tx2 transaction) bool {
 	t.Helper()
 

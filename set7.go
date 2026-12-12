@@ -398,3 +398,112 @@ func breakBlockCipherCompressionOracle(oracle func([]byte) []byte) []byte {
 
 	return cookie[len(anchor) : len(cookie)-1]
 }
+
+func newMDHashCore(byteLength int) func([]byte, []byte) []byte {
+	return func(h, b []byte) []byte {
+		key := make([]byte, aesBlockSize)
+		copy(key, h)
+		buf := make([]byte, aesBlockSize)
+
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			panic(err)
+		}
+
+		block.Encrypt(buf, b)
+		return buf[:byteLength]
+	}
+}
+
+func mdHash(byteLength int, msg []byte, core func([]byte, []byte) []byte) []byte {
+	h := make([]byte, byteLength)
+
+	for len(msg) >= aesBlockSize {
+		h = core(h, msg[:aesBlockSize])
+		msg = msg[aesBlockSize:]
+	}
+
+	lastBlock := make([]byte, aesBlockSize)
+	copy(lastBlock, msg)
+
+	return core(h, lastBlock)
+}
+
+func generateMDCollisions(byteLength, n int) [][]byte {
+	hash := newMDHashCore(byteLength)
+
+	findCollision := func(h []byte) ([]byte, []byte, []byte) {
+		curr := make([]byte, aesBlockSize)
+		seen := make(map[string][]byte)
+
+		for {
+			rand.Read(curr)
+			digest := hash(h, curr)
+
+			if other, ok := seen[string(digest)]; ok {
+				return digest, other, curr
+			}
+
+			tmp := append([]byte{}, curr...)
+			seen[string(digest)] = tmp
+		}
+	}
+
+	var powerset func([][2][]byte) [][]byte
+	powerset = func(blockPairs [][2][]byte) [][]byte {
+		if len(blockPairs) == 0 {
+			return [][]byte{nil}
+		}
+
+		b1 := blockPairs[0][0]
+		b2 := blockPairs[0][1]
+		tails := powerset(blockPairs[1:])
+
+		var out [][]byte
+		for _, tail := range tails {
+			withB1 := append([]byte{}, b1...)
+			withB1 = append(withB1, tail...)
+
+			withB2 := append([]byte{}, b2...)
+			withB2 = append(withB2, tail...)
+
+			out = append(out, withB1)
+			out = append(out, withB2)
+		}
+		return out
+	}
+
+	h := make([]byte, byteLength)
+	blockPairs := make([][2][]byte, n)
+
+	for i := range n {
+		newH, block1, block2 := findCollision(h)
+		h = newH
+		blockPairs[i] = [2][]byte{block1, block2}
+	}
+
+	return powerset(blockPairs)
+}
+
+func findConcatenatedMDCollision(byteLengthShort, byteLengthLong int) ([]byte, []byte) {
+	if byteLengthShort > byteLengthLong {
+		panic("mismatched arguments")
+	}
+
+	coreLong := newMDHashCore(byteLengthLong)
+	seen := make(map[string][]byte)
+
+	for {
+		collisions := generateMDCollisions(byteLengthShort, byteLengthLong*8/2)
+
+		for _, msg := range collisions {
+			digest := mdHash(byteLengthLong, msg, coreLong)
+
+			if other, ok := seen[string(digest)]; ok {
+				return msg, other
+			}
+
+			seen[string(digest)] = msg
+		}
+	}
+}
