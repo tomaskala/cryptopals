@@ -265,6 +265,39 @@ func TestChallenge52(t *testing.T) {
 	})
 }
 
+func TestChallenge53(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping in short mode")
+	}
+
+	byteLength := 4
+	k := 8
+
+	expandableMessages, finalState := findExpandableMessages(byteLength, k)
+	if len(expandableMessages) != k {
+		t.Fatalf("expected %d expandable messages, got %d", k, len(expandableMessages))
+	}
+
+	msg := bytes.Repeat([]byte("#!@@01234567@@!#"), 1<<k)
+	preimage := findSecondPreimage(msg, expandableMessages, finalState, byteLength)
+
+	if len(msg) != len(preimage) {
+		t.Errorf("message length %d differs from the preimage length %d", len(msg), len(preimage))
+	}
+
+	hash := newMDHashCore(byteLength)
+	msgDigest := mdHash(byteLength, msg, hash)
+	preimageDigest := mdHash(byteLength, preimage, hash)
+
+	if !bytes.Equal(msgDigest, preimageDigest) {
+		t.Errorf("the message digest %v differs from the preimage digest %v", msgDigest, preimageDigest)
+	}
+
+	if bytes.Equal(msg, preimage) {
+		t.Errorf("the preimage is the same as the original message")
+	}
+}
+
 func transactionsEqual(t *testing.T, tx1, tx2 transaction) bool {
 	t.Helper()
 

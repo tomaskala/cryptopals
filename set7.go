@@ -507,3 +507,124 @@ func findConcatenatedMDCollision(byteLengthShort, byteLengthLong int) ([]byte, [
 		}
 	}
 }
+
+type expandableMessage struct {
+	shortMessage []byte
+	longMessage  []byte
+}
+
+func findExpandableMessages(byteLength, k int) ([]expandableMessage, []byte) {
+	hash := newMDHashCore(byteLength)
+
+	findCollision := func(h []byte, numBlocks int) ([]byte, []byte, []byte) {
+		bitLength := byteLength * 8
+
+		currShort := make([]byte, aesBlockSize)
+		long := make([]byte, numBlocks*aesBlockSize)
+		seen := make(map[string][]byte)
+
+		for {
+			for range bitLength / 2 {
+				rand.Read(currShort)
+				digestShort := hash(h, currShort)
+
+				tmp := append([]byte{}, currShort...)
+				seen[string(digestShort)] = tmp
+			}
+
+			rand.Read(long[:len(long)-aesBlockSize])
+
+			prefixH := h
+			for i := 0; i < len(long)-aesBlockSize; i += aesBlockSize {
+				prefixH = hash(prefixH, long[i:i+aesBlockSize])
+			}
+
+			for range bitLength / 2 {
+				rand.Read(long[len(long)-aesBlockSize:])
+				digestLong := hash(prefixH, long[len(long)-aesBlockSize:])
+
+				if short, ok := seen[string(digestLong)]; ok {
+					return digestLong, short, long
+				}
+			}
+		}
+	}
+
+	h := make([]byte, byteLength)
+	expandableMessages := make([]expandableMessage, k)
+
+	for i := range k {
+		numBlocks := 1<<(k-i-1) + 1
+		newH, short, long := findCollision(h, numBlocks)
+		h = newH
+		expandableMessages[i] = expandableMessage{
+			shortMessage: short,
+			longMessage:  long,
+		}
+	}
+
+	return expandableMessages, h
+}
+
+func findSecondPreimage(msg []byte, expandableMessages []expandableMessage, finalState []byte, byteLength int) []byte {
+	hash := newMDHashCore(byteLength)
+
+	if len(msg)%aesBlockSize != 0 {
+		panic("message not padded")
+	}
+
+	if len(msg) != (1<<len(expandableMessages))*aesBlockSize {
+		panic("incompatible message and expandable messages")
+	}
+
+	hashStates := make(map[string]int)
+	h := make([]byte, aesBlockSize)
+	for i := 0; i < len(msg); i += aesBlockSize {
+		h = hash(h, msg[i:i+aesBlockSize])
+		hashStates[string(h)] = i
+	}
+
+	bridge := make([]byte, aesBlockSize)
+	var suffixIndex int
+	for {
+		rand.Read(bridge)
+		bridgeState := hash(finalState, bridge)
+		if index, ok := hashStates[string(bridgeState)]; ok {
+			suffixIndex = index + aesBlockSize
+			break
+		}
+	}
+
+	suffix := msg[suffixIndex:]
+	prefixLen := (len(msg)-len(suffix))/aesBlockSize - 1 // Subtract 1 for the bridge.
+
+	var res []byte
+	res = append(res, expandMessage(expandableMessages, prefixLen)...)
+	res = append(res, bridge...)
+	res = append(res, suffix...)
+	return res
+}
+
+func expandMessage(expandableMessages []expandableMessage, numBlocks int) []byte {
+	k := len(expandableMessages)
+
+	if numBlocks > (1<<k)+k-1 || numBlocks < k {
+		panic("incompatible parameters")
+	}
+
+	var msg []byte
+	t := numBlocks - k
+	for i := range k {
+		if (t>>(k-i-1))&0x01 == 0x00 {
+			msg = append(msg, expandableMessages[i].shortMessage...)
+		} else {
+			msg = append(msg, expandableMessages[i].longMessage...)
+		}
+	}
+
+	if len(msg) != numBlocks*aesBlockSize {
+		panic(fmt.Sprintf("bad message prefix length: expected %d, got %d", numBlocks*aesBlockSize, len(msg)))
+	}
+
+	return msg
+}
